@@ -1,5 +1,5 @@
 (function (globalScope) {
-  const APP_VERSION = "0.0.8";
+  const APP_VERSION = "0.0.9";
 
   const GRADE_THRESHOLDS = {
     "6": { grade: "6", min: 98, max: 100, label: "98–100%" },

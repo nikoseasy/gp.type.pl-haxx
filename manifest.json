@@ -1,12 +1,12 @@
 {
   "manifest_version": 2,
   "name": "gp.type.pl",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Rozszerzenie dla platformy gp.type.pl: archiwizacja pytań i odpowiedzi, opcjonalna integracja z Gemini API i wybór docelowej oceny.",
   "browser_specific_settings": {
     "gecko": {
       "id": "moodle-quiz-ripper@gp-type.local",
-      "strict_min_version": "91.0"
+      "strict_min_version": "102.0"
     }
   },
   "permissions": [
@@ -43,5 +43,6 @@
       ],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
 }

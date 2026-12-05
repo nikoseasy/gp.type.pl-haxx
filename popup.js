@@ -285,6 +285,24 @@ document.getElementById("refreshModelsBtn").addEventListener("click", async () =
   }
 });
 
+document.getElementById("openSpelunkyBtn").addEventListener("click", async () => {
+  const gameUrl = browser.runtime.getURL("spelunky/index.html");
+  try {
+    const tabs = await browser.tabs.query({});
+    const existing = tabs.find((t) => t.url && t.url.startsWith(gameUrl));
+    if (existing) {
+      await browser.tabs.update(existing.id, { active: true });
+      if (existing.windowId != null) {
+        await browser.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+      window.close();
+      return;
+    }
+  } catch (_) {}
+  await browser.tabs.create({ url: gameUrl });
+  window.close();
+});
+
 document.getElementById("openOptionsBtn").addEventListener("click", () => {
   browser.runtime.openOptionsPage();
 });

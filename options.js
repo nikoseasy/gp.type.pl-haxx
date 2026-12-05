@@ -16,7 +16,7 @@ function setArchiveStatus(msg, isError = false) {
 }
 
 function setupTabs() {
-  const buttons = document.querySelectorAll(".tab-btn");
+  const buttons = document.querySelectorAll(".tab-btn[data-tab]");
   buttons.forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.tab;
@@ -454,6 +454,22 @@ browser.storage.onChanged.addListener((changes, area) => {
     updateMasterUi(s.geminiMasterEnabled);
     renderGradeSelection(s.targetGrade);
   }
+});
+
+document.getElementById("openSpelunkyBtn").addEventListener("click", async () => {
+  const gameUrl = browser.runtime.getURL("spelunky/index.html");
+  try {
+    const tabs = await browser.tabs.query({});
+    const existing = tabs.find((t) => t.url && t.url.startsWith(gameUrl));
+    if (existing) {
+      await browser.tabs.update(existing.id, { active: true });
+      if (existing.windowId != null) {
+        await browser.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+      return;
+    }
+  } catch (_) {}
+  await browser.tabs.create({ url: gameUrl });
 });
 
 setupTabs();
