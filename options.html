@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <title>gp.type.pl</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #131a26;
+      --surface-2: #192233;
+      --border: #253147;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #10b981;
+      --green-hover: #059669;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 24px 18px 40px 18px;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      font-size: 13px;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.7);
+    }
+    h1 {
+      font-size: 19px;
+      font-weight: 700;
+      margin: 0;
+      letter-spacing: -0.02em;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      background: var(--surface);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    h2 {
+      font-size: 14px;
+      font-weight: 700;
+      margin: 0;
+      color: var(--text);
+    }
+    .switch-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .switch-title { font-size: 13px; font-weight: 700; }
+    .switch-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #334155;
+      transition: 0.2s;
+      border-radius: 999px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 3px;
+      bottom: 3px;
+      background: #fff;
+      transition: 0.2s;
+      border-radius: 50%;
+    }
+    .switch input:checked + .slider { background: var(--green); }
+    .switch input:checked + .slider:before { transform: translateX(20px); }
+
+    .disabled-block {
+      opacity: 0.42;
+      pointer-events: none;
+    }
+
+    .grade-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 8px;
+      margin: 8px 0 6px 0;
+    }
+    .grade-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 6px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      color: var(--text);
+    }
+    .grade-card:hover {
+      border-color: var(--accent);
+      background: #1e2a3f;
+    }
+    .grade-card.active {
+      border-color: var(--accent);
+      background: rgba(59, 130, 246, 0.2);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+    }
+    .grade-num {
+      display: block;
+      font-size: 18px;
+      font-weight: 800;
+      line-height: 1.1;
+    }
+    .grade-pct {
+      display: block;
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .grade-card.active .grade-pct { color: #bfdbfe; }
+
+    label.field {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin: 10px 0 5px 0;
+    }
+    .input-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .input-row input, .input-row select { margin-bottom: 0; flex: 1; }
+    input[type="password"], input[type="text"], input[type="number"], select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 13px;
+      background: var(--bg);
+      color: var(--text);
+      margin-bottom: 10px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+      margin: -4px 0 10px 0;
+    }
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      color: #dbe4f0;
+    }
+    .toggle input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    button.btn {
+      padding: 7px 13px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-success { background: var(--green); color: #fff; }
+    .btn-success:hover { background: var(--green-hover); }
+    .btn-secondary { background: var(--surface-2); color: var(--text); border-color: var(--border); }
+    .btn-secondary:hover { background: #233046; }
+    .btn-danger { background: var(--danger-bg); color: #fca5a5; border-color: rgba(239, 68, 68, 0.3); }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.24); }
+
+    .archive-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .attempt-item {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 13px;
+      background: var(--surface-2);
+    }
+    .attempt-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 5px;
+    }
+    .attempt-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .attempt-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .pill-done { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+    .pill-live { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+    .preview-box {
+      width: 100%;
+      height: 220px;
+      margin-top: 10px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg);
+      color: #dbe4f0;
+      display: none;
+    }
+    .status-line {
+      margin-top: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      min-height: 18px;
+    }
+    code {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 11px;
+      color: #93c5fd;
+    }
+    .footer {
+      margin-top: 18px;
+      display: flex;
+      justify-content: flex-end;
+      font-size: 10px;
+      color: var(--muted);
+      opacity: 0.45;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>gp.type.pl</h1>
+    </div>
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="archive">Archiwum danych</button>
+      <button type="button" class="tab-btn" data-tab="gemini">Gemini i ocena</button>
+      <button type="button" class="tab-btn" data-tab="export">Ripowanie i eksport</button>
+    </div>
+  </div>
+
+  <!-- TAB 1: ARCHIWUM -->
+  <section id="tab-archive" class="tab-panel active">
+    <div class="card">
+      <div class="card-header">
+        <h2>Zapisane podejścia (dane rozszerzenia)</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="exportAllTxtBtn" class="btn btn-primary">Pobierz wszystkie .TXT</button>
+          <button type="button" id="exportAllJsonBtn" class="btn btn-secondary">Kopia .JSON</button>
+          <button type="button" id="clearAllArchiveBtn" class="btn btn-danger">Wyczyść archiwum</button>
+        </div>
+      </div>
+      <div id="archiveList" class="archive-list"></div>
+      <div id="archiveStatus" class="status-line"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: GEMINI I OCENA -->
+  <section id="tab-gemini" class="tab-panel">
+    <div class="card">
+      <div class="switch-bar">
+        <div>
+          <div class="switch-title">Funkcje Gemini</div>
+          <div id="masterDesc" class="switch-desc">Włączone — automatyczne odpowiadanie i wywołania API aktywne.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="geminiMasterEnabled" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div id="geminiBody">
+        <label class="field">Docelowa ocena (celowe, losowe błędy)</label>
+        <div id="gradeGrid" class="grade-grid">
+          <button type="button" class="grade-card" data-grade="6"><span class="grade-num">6</span><span class="grade-pct">98–100%</span></button>
+          <button type="button" class="grade-card" data-grade="5"><span class="grade-num">5</span><span class="grade-pct">89–97%</span></button>
+          <button type="button" class="grade-card" data-grade="4"><span class="grade-num">4</span><span class="grade-pct">75–88%</span></button>
+          <button type="button" class="grade-card" data-grade="3"><span class="grade-num">3</span><span class="grade-pct">56–74%</span></button>
+          <button type="button" class="grade-card" data-grade="2"><span class="grade-num">2</span><span class="grade-pct">40–55%</span></button>
+          <button type="button" class="grade-card" data-grade="1"><span class="grade-num">1</span><span class="grade-pct">0–39%</span></button>
+        </div>
+        <div id="gradeHint" class="hint">Dla wybranej oceny program losuje na starcie podejścia numery pytań z całego testu, w których Gemini celowo poda błędną odpowiedź.</div>
+
+        <label class="field" for="apiKey">Własny klucz Gemini API (Google AI Studio)</label>
+        <div class="input-row">
+          <input type="password" id="apiKey" placeholder="Wklej swój klucz AIza..." autocomplete="off" />
+          <button type="button" id="toggleKeyBtn" class="btn btn-secondary">Pokaż</button>
+        </div>
+
+        <label class="field" for="model">Model Gemini</label>
+        <div class="input-row">
+          <select id="model"></select>
+          <button type="button" id="fetchModelsBtn" class="btn btn-secondary">Pobierz z konta API</button>
+        </div>
+
+        <label class="field" for="customModel">Lub własne ID modelu (opcjonalnie)</label>
+        <input type="text" id="customModel" placeholder="np. gemini-3.1-pro-preview (zostaw puste, aby użyć z listy)" />
+
+        <label class="field" for="solveDelayMs">Opóźnienie między kolejnymi pytaniami (ms)</label>
+        <input type="number" id="solveDelayMs" min="0" max="15000" step="50" value="350" />
+
+        <label class="toggle">
+          <input type="checkbox" id="autoSolveEnabled" checked />
+          <span>Automatycznie odpowiadaj po załadowaniu strony testu</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="overwriteExistingAnswers" />
+          <span>Nadpisuj pytania, które mają już zaznaczoną odpowiedź</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="sendImagesToGemini" checked />
+          <span>Wysyłaj obrazki i schematy z treści pytań do Gemini</span>
+        </label>
+
+        <div class="btn-row">
+          <button type="button" id="saveBtn" class="btn btn-primary">Zapisz ustawienia</button>
+          <button type="button" id="testBtn" class="btn btn-secondary">Testuj połączenie z modelem</button>
+        </div>
+      </div>
+
+      <div id="status" class="status-line"></div>
+    </div>
+  </section>
+
+  <!-- TAB 3: RIPOWANIE I EKSPORT -->
+  <section id="tab-export" class="tab-panel">
+    <div class="card">
+      <div class="switch-bar">
+        <div>
+          <div class="switch-title">Auto-pobieranie odpowiedzi po ukończeniu testu</div>
+          <div id="autoDlDesc" class="switch-desc">Wyłączone — odpowiedzi zapisują się tylko w pamięci rozszerzenia.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="autoDownloadOnFinish" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <label class="toggle">
+        <input type="checkbox" id="autoRipAllPagesOnStart" checked />
+        <span>Auto-rip wszystkich stron w tle po rozpoczęciu testu</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="autoDownloadQuestionsOnStart" />
+        <span>Automatycznie pobieraj plik <code>..._pytania.txt</code> na dysk po starcie testu</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="includeReviewAnswer" />
+        <span>Dołącz poprawne odpowiedzi (jeśli dostępne na stronie przeglądu)</span>
+      </label>
+
+      <label class="field" for="exportMode">Format eksportu odpowiedzi (.TXT)</label>
+      <select id="exportMode">
+        <option value="selected">Tylko zaznaczone odpowiedzi (Twój wzór)</option>
+        <option value="all">Wszystkie warianty + [ZAZNACZONE]</option>
+        <option value="clean_all">Wszystkie warianty (czyste)</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-bottom:8px;">Ciche skróty klawiszowe na stronie testu</h2>
+      <div style="color:#cbd5e1;font-size:12px;line-height:1.8;">
+        <div><code>Alt + Shift + G</code> — wymuś ponowne rozwiązanie bieżącej strony przez Gemini (nieaktywne, gdy Gemini jest wyłączone)</div>
+        <div><code>Alt + Shift + C</code> — skopiuj po cichu pytania z bieżącej strony do schowka</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">v0.0.8</div>
+
+  <script src="formatter.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>
