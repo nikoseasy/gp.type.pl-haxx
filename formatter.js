@@ -31,7 +31,8 @@
     autoDownloadQuestionsOnStart: false,
     autoDownloadOnFinish: false,
     exportMode: "selected",
-    includeReviewAnswer: false
+    includeReviewAnswer: false,
+    honestBypass: true
   };
 
   const getGradeSpec = (g) => GRADES[String(g || "6")] || GRADES["6"];

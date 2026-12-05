@@ -13,6 +13,7 @@ function renderSettingsUi() {
   const on = Boolean(settings.geminiMasterEnabled);
   $("masterSwitch").checked = on;
   $("autoDlSwitch").checked = Boolean(settings.autoDownloadOnFinish);
+  $("honestSwitch").checked = settings.honestBypass !== false;
 
   ["keyWrap", "gradeStrip", "modelRow"].forEach((id) => $(id).classList.toggle("disabled", !on));
   $("gradeCircleBtn").classList.toggle("disabled", !on);
@@ -53,7 +54,7 @@ function renderAttempts() {
     const o = document.createElement("option");
     o.value = ""; o.textContent = "(brak zapisanych podejść)";
     sel.appendChild(o);
-    $("countMeta").textContent = "0 pyt. • v0.0.10";
+    $("countMeta").textContent = "0 pyt. • v0.0.11";
     return;
   }
 
@@ -69,7 +70,7 @@ function renderAttempts() {
   const cur = attempts[selectedId];
   const qCnt = Object.keys(cur?.questions || {}).length;
   const aCnt = Fmt.countAnswered(cur?.questions);
-  $("countMeta").textContent = `${qCnt} pyt. (${aCnt} odp.) • v0.0.10`;
+  $("countMeta").textContent = `${qCnt} pyt. (${aCnt} odp.) • v0.0.11`;
 }
 
 async function patchSettings(patch, toast) {
@@ -125,6 +126,9 @@ async function runExport(mode, action) {
 $("masterSwitch").addEventListener("change", (e) => patchSettings({ geminiMasterEnabled: e.target.checked }));
 $("autoDlSwitch").addEventListener("change", (e) =>
   patchSettings({ autoDownloadOnFinish: e.target.checked }, e.target.checked ? "Auto-zapis: WŁ." : "Auto-zapis: WYŁ.")
+);
+$("honestSwitch").addEventListener("change", (e) =>
+  patchSettings({ honestBypass: e.target.checked }, e.target.checked ? "Honest bypass: WŁ." : "Honest bypass: WYŁ.")
 );
 
 const saveKey = () => {

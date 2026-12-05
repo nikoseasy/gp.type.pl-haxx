@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "gp.type.pl",
-  "version": "0.0.10",
-  "description": "Archiwizacja pytań i odpowiedzi na gp.type.pl z opcjonalną integracją Gemini API.",
+  "version": "0.0.11",
+  "description": "Archiwizacja pytań i odpowiedzi oraz opcjonalna integracja z Gemini API dla gp.type.pl (Moodle) i Testportal.",
   "browser_specific_settings": {
     "gecko": {
       "id": "moodle-quiz-ripper@gp-type.local",
@@ -16,6 +16,10 @@
     "downloads",
     "clipboardWrite",
     "*://gp.type.pl/mod/quiz/*",
+    "*://*.testportal.pl/*",
+    "*://*.testportal.net/*",
+    "*://*.testportal.com/*",
+    "*://*.teams.microsoft.com/*",
     "https://generativelanguage.googleapis.com/*"
   ],
   "options_ui": {
@@ -43,6 +47,34 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.testportal.pl/*",
+        "*://*.testportal.net/*",
+        "*://*.testportal.com/*",
+        "*://*.teams.microsoft.com/*"
+      ],
+      "js": [
+        "testportal-honest.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "*://*.testportal.pl/*",
+        "*://*.testportal.net/*",
+        "*://*.testportal.com/*",
+        "*://*.teams.microsoft.com/*"
+      ],
+      "js": [
+        "formatter.js",
+        "testportal-parser.js",
+        "testportal-content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }

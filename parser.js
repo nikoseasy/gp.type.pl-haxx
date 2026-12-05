@@ -2,7 +2,7 @@
   const CHOICE_SEL = 'input[type="radio"]:not([value="-1"]), input[type="checkbox"]';
 
   const cleanText = (raw) =>
-    (raw || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n")
+    (raw || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n")
       .replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n")
       .replace(/\n{3,}/g, "\n\n").replace(/[ \t]{2,}/g, " ").trim();
 

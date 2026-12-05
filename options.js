@@ -139,6 +139,7 @@ function collectPatch() {
     autoRipAllPagesOnStart: $("autoRipAllPagesOnStart").checked,
     autoDownloadQuestionsOnStart: $("autoDownloadQuestionsOnStart").checked,
     autoDownloadOnFinish: $("autoDownloadOnFinish").checked,
+    honestBypass: $("honestBypass").checked,
     includeReviewAnswer: $("includeReviewAnswer").checked,
     exportMode: $("exportMode").value
   };
@@ -168,6 +169,7 @@ async function load() {
   $("autoRipAllPagesOnStart").checked = settings.autoRipAllPagesOnStart;
   $("autoDownloadQuestionsOnStart").checked = settings.autoDownloadQuestionsOnStart;
   $("autoDownloadOnFinish").checked = settings.autoDownloadOnFinish;
+  $("honestBypass").checked = settings.honestBypass !== false;
   $("includeReviewAnswer").checked = settings.includeReviewAnswer;
   $("exportMode").value = settings.exportMode;
 
