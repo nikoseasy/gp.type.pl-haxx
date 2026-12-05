@@ -1,337 +1,182 @@
-const Fmt = window.MoodleRipperFormatter;
+const { Fmt } = window;
+const $ = (id) => document.getElementById(id);
 
-let cachedAttempts = {};
-let selectedAttemptId = null;
-let currentSettings = Fmt.DEFAULT_SETTINGS;
+let attempts = {}, selectedId = null, settings = Fmt.DEFAULT_SETTINGS;
 
-function setStatus(text) {
-  document.getElementById("status").textContent = text;
-}
+let toastUntil = 0;
+const setStatus = (msg, ms = 0) => {
+  if (ms > 0) toastUntil = Date.now() + ms;
+  $("statusLine").textContent = msg;
+};
 
-function updateUiFromSettings() {
-  const autoDlOn = Boolean(currentSettings.autoDownloadOnFinish);
-  document.getElementById("autoDlSwitch").checked = autoDlOn;
-  const autoDlSub = document.getElementById("autoDlSub");
-  autoDlSub.textContent = autoDlOn
-    ? "Włączone (auto-zapis .TXT po teście)"
-    : "Wyłączone (zapis w danych rozszerzenia)";
-  autoDlSub.style.color = autoDlOn ? "#6ee7b7" : "#8b9bb4";
+function renderSettingsUi() {
+  const on = Boolean(settings.geminiMasterEnabled);
+  $("masterSwitch").checked = on;
+  $("autoDlSwitch").checked = Boolean(settings.autoDownloadOnFinish);
 
-  const on = Boolean(currentSettings.geminiMasterEnabled);
-  document.getElementById("masterSwitch").checked = on;
-  const sub = document.getElementById("masterSub");
-  const controls = document.getElementById("geminiControls");
+  ["keyWrap", "gradeStrip", "modelRow"].forEach((id) => $(id).classList.toggle("disabled", !on));
+  $("gradeCircleBtn").classList.toggle("disabled", !on);
 
-  if (on) {
-    controls.classList.remove("disabled");
-    const hasKey = Boolean(currentSettings.geminiApiKey && currentSettings.geminiApiKey.trim());
-    sub.textContent = hasKey ? `${currentSettings.geminiModel}` : "Włączone — podaj klucz API";
-    sub.style.color = hasKey ? "#6ee7b7" : "#fbbf24";
-  } else {
-    controls.classList.add("disabled");
-    sub.textContent = "Wyłączone całkowicie";
-    sub.style.color = "#8b9bb4";
-  }
-
-  const spec = Fmt.getGradeSpec(currentSettings.targetGrade);
-  document.getElementById("gradeRangeLabel").textContent = `Ocena ${spec.grade} • ${spec.label}`;
-  document.querySelectorAll("#quickGradePills .grade-pill").forEach((pill) => {
-    pill.classList.toggle("active", pill.dataset.grade === spec.grade);
-  });
-}
-
-function renderQuickModels() {
-  const sel = document.getElementById("quickModel");
-  const models = Fmt.getMergedModelList(currentSettings.fetchedGeminiModels, currentSettings.geminiModel);
-  sel.innerHTML = "";
-  models.forEach((m) => {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    opt.textContent = m.label;
-    if (m.id === currentSettings.geminiModel) opt.selected = true;
-    sel.appendChild(opt);
-  });
-}
-
-async function persistSettings(patch) {
-  currentSettings = Fmt.mergeSettings(Object.assign({}, currentSettings, patch));
-  await browser.storage.local.set({ settings: currentSettings });
-  updateUiFromSettings();
-  renderQuickModels();
-}
-
-async function loadState() {
-  const storage = await browser.storage.local.get({
-    attempts: {},
-    activeAttemptId: null,
-    settings: Fmt.DEFAULT_SETTINGS,
-    lastGeminiStatus: null
-  });
-
-  cachedAttempts = storage.attempts || {};
-  currentSettings = Fmt.mergeSettings(storage.settings);
-
-  const keyInput = document.getElementById("quickApiKey");
-  if (document.activeElement !== keyInput) {
-    keyInput.value = currentSettings.geminiApiKey || "";
-  }
-  updateUiFromSettings();
-  renderQuickModels();
-
-  const lastEl = document.getElementById("lastGeminiInfo");
-  if (storage.lastGeminiStatus) {
-    const st = storage.lastGeminiStatus;
-    if (st.ok) {
-      const errTag = st.intentionalMistake ? " • celowy błąd" : "";
-      lastEl.textContent = `Ostatnio: Pyt. ${st.questionNumber || "?"} (ocena ${st.grade || currentSettings.targetGrade}${errTag}) — OK`;
-    } else {
-      lastEl.textContent = `Ostatni błąd (${st.model || ""}): ${st.error}`;
-    }
-  } else {
-    lastEl.textContent = "";
-  }
-
-  let tabAttemptId = null;
-  try {
-    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tabs.length) {
-      const ctx = await browser.tabs.sendMessage(tabs[0].id, { action: "GET_CONTEXT" });
-      if (ctx && ctx.attemptId && cachedAttempts[ctx.attemptId]) {
-        tabAttemptId = ctx.attemptId;
-      }
-    }
-  } catch (_) {}
-
-  const ids = Object.keys(cachedAttempts).sort((a, b) =>
-    (cachedAttempts[b].updatedAt || "").localeCompare(cachedAttempts[a].updatedAt || "")
+  const spec = Fmt.getGradeSpec(settings.targetGrade);
+  $("gradeCircleBtn").textContent = spec.grade;
+  $("gradeCircleBtn").title = `Docelowa ocena ${spec.grade} (${spec.label}) — kliknij, aby zmienić`;
+  document.querySelectorAll("#gradeStrip .grade-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.grade === spec.grade)
   );
 
-  if (!selectedAttemptId || !cachedAttempts[selectedAttemptId]) {
-    selectedAttemptId =
-      tabAttemptId ||
-      (storage.activeAttemptId && cachedAttempts[storage.activeAttemptId]
-        ? storage.activeAttemptId
-        : ids[0] || null);
-  }
+  const keyEl = $("quickApiKey");
+  if (document.activeElement !== keyEl) keyEl.value = settings.geminiApiKey || "";
 
-  renderAttemptSelector(ids);
-  renderSelectedAttempt();
+  const sel = $("quickModel");
+  sel.innerHTML = "";
+  Fmt.getMergedModels(settings.fetchedGeminiModels, settings.geminiModel).forEach((m) => {
+    const o = document.createElement("option");
+    o.value = m.id; o.textContent = m.label;
+    if (m.id === settings.geminiModel) o.selected = true;
+    sel.appendChild(o);
+  });
+
+  if (Date.now() >= toastUntil) {
+    if (!on) setStatus("Gemini wyłączone • tylko archiwizacja");
+    else if (!settings.geminiApiKey.trim()) setStatus(`Ocena ${spec.grade} (${spec.label}) • podaj klucz API`);
+    else setStatus(`Ocena ${spec.grade} (${spec.label}) • ${settings.geminiModel}`);
+  }
 }
 
-function renderAttemptSelector(ids) {
-  const sel = document.getElementById("attemptSelect");
-  sel.innerHTML = "";
+function renderAttempts() {
+  const ids = Object.keys(attempts).sort((a, b) => (attempts[b].updatedAt || "").localeCompare(attempts[a].updatedAt || ""));
+  if (!selectedId || !attempts[selectedId]) selectedId = ids[0] || null;
 
+  const sel = $("attemptSelect");
+  sel.innerHTML = "";
   if (!ids.length) {
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = "(brak zapisanych podejść)";
-    sel.appendChild(opt);
+    const o = document.createElement("option");
+    o.value = ""; o.textContent = "(brak zapisanych podejść)";
+    sel.appendChild(o);
+    $("countMeta").textContent = "0 pyt. • v0.0.10";
     return;
   }
 
   ids.forEach((id) => {
-    const att = cachedAttempts[id];
-    const count = Object.keys(att.questions || {}).length;
-    const total = att.totalExpected ? `/${att.totalExpected}` : "";
-    const statusMark = att.finished ? "✓ " : "";
-    const opt = document.createElement("option");
-    opt.value = id;
-    opt.textContent = `${statusMark}${att.title || "Quiz"} [#${id}] (${count}${total})`;
-    if (id === selectedAttemptId) opt.selected = true;
-    sel.appendChild(opt);
+    const a = attempts[id], c = Object.keys(a.questions || {}).length;
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = `${a.finished ? "✓ " : ""}${a.title || "Quiz"} [#${id}] (${c}${a.totalExpected ? "/" + a.totalExpected : ""})`;
+    if (id === selectedId) o.selected = true;
+    sel.appendChild(o);
   });
+
+  const cur = attempts[selectedId];
+  const qCnt = Object.keys(cur?.questions || {}).length;
+  const aCnt = Fmt.countAnswered(cur?.questions);
+  $("countMeta").textContent = `${qCnt} pyt. (${aCnt} odp.) • v0.0.10`;
 }
 
-function renderSelectedAttempt() {
-  const att = selectedAttemptId ? cachedAttempts[selectedAttemptId] : null;
-  const list = att ? Fmt.getSortedQuestions(att.questions) : [];
-  const answered = att ? Fmt.countAnsweredQuestions(att.questions) : 0;
-  const totalTxt = att && att.totalExpected ? `/${att.totalExpected}` : "";
-  document.getElementById("count").textContent = `${list.length}${totalTxt} (${answered} odp.)`;
-
-  const listEl = document.getElementById("questionList");
-  listEl.innerHTML = "";
-
-  if (!list.length) {
-    const empty = document.createElement("div");
-    empty.style.cssText = "font-size:11px;color:#8b9bb4;padding:4px 2px;";
-    empty.textContent = "Otwórz test, aby zapisać pytania i odpowiedzi.";
-    listEl.appendChild(empty);
-    return;
-  }
-
-  list.forEach((q) => {
-    const row = document.createElement("div");
-    row.className = "q-item";
-
-    const label = document.createElement("span");
-    label.textContent = `Pyt. ${q.number || "?"}: ${q.question}`;
-    label.title = q.question;
-
-    const copyCleanBtn = document.createElement("button");
-    copyCleanBtn.type = "button";
-    copyCleanBtn.className = "btn btn-secondary";
-    copyCleanBtn.textContent = "Pyt.";
-    copyCleanBtn.addEventListener("click", async () => {
-      const text = Fmt.formatSingleQuestion(q, "clean_all", {
-        includeReviewAnswer: currentSettings.includeReviewAnswer
-      });
-      await browser.runtime.sendMessage({ action: "COPY_TO_CLIPBOARD", text });
-      setStatus(`Skopiowano Pyt. ${q.number || ""}`);
-    });
-
-    const copySelBtn = document.createElement("button");
-    copySelBtn.type = "button";
-    copySelBtn.className = "btn btn-success";
-    copySelBtn.textContent = "Odp.";
-    copySelBtn.addEventListener("click", async () => {
-      const text = Fmt.formatSingleQuestion(q, "selected", {
-        includeReviewAnswer: currentSettings.includeReviewAnswer
-      });
-      await browser.runtime.sendMessage({ action: "COPY_TO_CLIPBOARD", text });
-      setStatus(`Skopiowano odp. do Pyt. ${q.number || ""}`);
-    });
-
-    row.appendChild(label);
-    row.appendChild(copyCleanBtn);
-    row.appendChild(copySelBtn);
-    listEl.appendChild(row);
-  });
+async function patchSettings(patch, toast) {
+  const r = await browser.runtime.sendMessage({ action: "SAVE_SETTINGS", patch });
+  if (r?.settings) settings = r.settings;
+  renderSettingsUi();
+  if (toast) setStatus(toast, 2400);
 }
 
-async function exportAttempt(mode, action) {
-  const att = selectedAttemptId ? cachedAttempts[selectedAttemptId] : null;
-  if (!att || !Object.keys(att.questions || {}).length) {
-    setStatus("Brak zapisanych pytań.");
-    return;
-  }
+async function loadAll() {
+  const st = await browser.storage.local.get({ attempts: {}, activeAttemptId: null, settings: Fmt.DEFAULT_SETTINGS });
+  attempts = st.attempts || {};
+  settings = Fmt.mergeSettings(st.settings);
 
-  if (mode === "json") {
-    const content = JSON.stringify(att, null, 2);
-    const filename = `${Fmt.sanitizeFilename(att.title)}_podejscie_${att.attemptId}.json`;
-    const res = await browser.runtime.sendMessage({
-      action: "DOWNLOAD_TEXT_FILE",
-      filename,
-      content,
-      mimeType: "application/json;charset=utf-8"
-    });
-    setStatus(res && res.ok ? `Pobrano JSON` : "Błąd pobierania JSON.");
-    return;
-  }
-
-  const content = Fmt.formatQuizAsText(att.questions, mode, {
-    includeReviewAnswer: currentSettings.includeReviewAnswer
-  });
-
-  if (action === "copy") {
-    const res = await browser.runtime.sendMessage({ action: "COPY_TO_CLIPBOARD", text: content });
-    setStatus(res && res.ok ? "Skopiowano do schowka." : "Błąd kopiowania.");
-    return;
-  }
-
-  const suffix = mode === "selected" ? "odpowiedzi" : "pytania";
-  const filename = `${Fmt.sanitizeFilename(att.title)}_podejscie_${att.attemptId}_${suffix}.txt`;
-
-  const res = await browser.runtime.sendMessage({
-    action: "DOWNLOAD_TEXT_FILE",
-    filename,
-    content
-  });
-
-  setStatus(res && res.ok ? `Pobrano: ${filename}` : "Błąd pobierania pliku.");
-}
-
-document.querySelectorAll("#quickGradePills .grade-pill").forEach((pill) => {
-  pill.addEventListener("click", async () => {
-    const grade = pill.dataset.grade;
-    const spec = Fmt.getGradeSpec(grade);
-    await persistSettings({ targetGrade: spec.grade });
-    setStatus(`Docelowa ocena: ${spec.grade} (${spec.label})`);
-  });
-});
-
-document.getElementById("autoDlSwitch").addEventListener("change", async (e) => {
-  await persistSettings({ autoDownloadOnFinish: e.target.checked });
-  setStatus(e.target.checked ? "Auto-pobieranie: WŁ." : "Auto-pobieranie: WYŁ.");
-});
-
-document.getElementById("masterSwitch").addEventListener("change", async (e) => {
-  await persistSettings({ geminiMasterEnabled: e.target.checked });
-  setStatus(e.target.checked ? "Gemini: WŁ." : "Gemini: WYŁ.");
-});
-
-document.getElementById("saveKeyBtn").addEventListener("click", async () => {
-  const key = document.getElementById("quickApiKey").value.trim();
-  await persistSettings({ geminiApiKey: key });
-  setStatus(key ? "Zapisano klucz API." : "Wyczyszczono klucz API.");
-});
-
-document.getElementById("quickModel").addEventListener("change", async (e) => {
-  await persistSettings({ geminiModel: e.target.value });
-  setStatus(`Model: ${e.target.value}`);
-});
-
-document.getElementById("refreshModelsBtn").addEventListener("click", async () => {
-  const key = document.getElementById("quickApiKey").value.trim();
-  if (!key) return setStatus("Najpierw wklej klucz API.");
-  setStatus("Pobieranie modeli...");
-  const res = await browser.runtime.sendMessage({ action: "LIST_GEMINI_MODELS", apiKey: key });
-  if (res && res.ok) {
-    await persistSettings({ geminiApiKey: key, fetchedGeminiModels: res.models });
-    setStatus(`Pobrano ${res.models.length} modeli.`);
-  } else {
-    setStatus(`Błąd: ${(res && res.error) || "?"}`);
-  }
-});
-
-document.getElementById("openSpelunkyBtn").addEventListener("click", async () => {
-  const gameUrl = browser.runtime.getURL("spelunky/index.html");
+  let tabAtt = null;
   try {
-    const tabs = await browser.tabs.query({});
-    const existing = tabs.find((t) => t.url && t.url.startsWith(gameUrl));
-    if (existing) {
-      await browser.tabs.update(existing.id, { active: true });
-      if (existing.windowId != null) {
-        await browser.windows.update(existing.windowId, { focused: true }).catch(() => {});
-      }
-      window.close();
-      return;
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (tab) {
+      const ctx = await browser.tabs.sendMessage(tab.id, { action: "GET_CONTEXT" });
+      if (ctx?.attemptId && attempts[ctx.attemptId]) tabAtt = ctx.attemptId;
     }
   } catch (_) {}
-  await browser.tabs.create({ url: gameUrl });
+
+  if (!selectedId || !attempts[selectedId]) {
+    selectedId = tabAtt || (st.activeAttemptId && attempts[st.activeAttemptId] ? st.activeAttemptId : null);
+  }
+  renderSettingsUi();
+  renderAttempts();
+}
+
+async function runExport(mode, action) {
+  const att = selectedId && attempts[selectedId];
+  if (!att || !Object.keys(att.questions || {}).length) return setStatus("Brak zapisanych pytań.", 2400);
+
+  if (mode === "json") {
+    const fn = `${Fmt.sanitizeFilename(att.title)}_podejscie_${att.attemptId}.json`;
+    const r = await browser.runtime.sendMessage({
+      action: "DOWNLOAD_TEXT_FILE", filename: fn, content: JSON.stringify(att, null, 2), mimeType: "application/json;charset=utf-8"
+    });
+    return setStatus(r?.ok ? "Pobrano plik .JSON" : "Błąd pobierania JSON.", 2400);
+  }
+
+  const content = Fmt.formatQuiz(att.questions, mode, { includeReviewAnswer: settings.includeReviewAnswer });
+  if (action === "copy") {
+    const r = await browser.runtime.sendMessage({ action: "COPY_TO_CLIPBOARD", text: content });
+    return setStatus(r?.ok ? "Skopiowano do schowka!" : "Błąd kopiowania.", 2400);
+  }
+  const fn = `${Fmt.sanitizeFilename(att.title)}_podejscie_${att.attemptId}_${mode === "selected" ? "odpowiedzi" : "pytania"}.txt`;
+  const r = await browser.runtime.sendMessage({ action: "DOWNLOAD_TEXT_FILE", filename: fn, content });
+  setStatus(r?.ok ? `Pobrano: ${fn}` : "Błąd pobierania.", 2400);
+}
+
+$("masterSwitch").addEventListener("change", (e) => patchSettings({ geminiMasterEnabled: e.target.checked }));
+$("autoDlSwitch").addEventListener("change", (e) =>
+  patchSettings({ autoDownloadOnFinish: e.target.checked }, e.target.checked ? "Auto-zapis: WŁ." : "Auto-zapis: WYŁ.")
+);
+
+const saveKey = () => {
+  const key = $("quickApiKey").value.trim();
+  patchSettings({ geminiApiKey: key }, key ? "Zapisano klucz API." : "Usunięto klucz API.");
+};
+$("saveKeyBtn").addEventListener("click", saveKey);
+$("quickApiKey").addEventListener("keydown", (e) => { if (e.key === "Enter") saveKey(); });
+
+$("gradeCircleBtn").addEventListener("click", () => {
+  const next = settings.targetGrade === "1" ? "6" : String(parseInt(settings.targetGrade, 10) - 1);
+  patchSettings({ targetGrade: next });
+});
+document.querySelectorAll("#gradeStrip .grade-btn").forEach((b) =>
+  b.addEventListener("click", () => patchSettings({ targetGrade: b.dataset.grade }))
+);
+
+$("quickModel").addEventListener("change", (e) => patchSettings({ geminiModel: e.target.value }));
+$("refreshModelsBtn").addEventListener("click", async () => {
+  const key = $("quickApiKey").value.trim();
+  if (!key) return setStatus("Najpierw wklej klucz API.");
+  setStatus("Pobieranie modeli…");
+  const r = await browser.runtime.sendMessage({ action: "LIST_GEMINI_MODELS", apiKey: key });
+  if (r?.ok) { await loadAll(); setStatus(`Pobrano ${r.models.length} modeli.`, 2400); }
+  else setStatus(`Błąd: ${r?.error || "?"}`);
+});
+
+$("attemptSelect").addEventListener("change", (e) => { selectedId = e.target.value || null; renderAttempts(); });
+$("copySelectedBtn").addEventListener("click", () => runExport("selected", "copy"));
+$("downloadSelectedBtn").addEventListener("click", () => runExport("selected", "download"));
+$("copyAllBtn").addEventListener("click", () => runExport("clean_all", "copy"));
+$("downloadAllBtn").addEventListener("click", () => runExport("clean_all", "download"));
+$("downloadJsonBtn").addEventListener("click", () => runExport("json", "download"));
+
+$("clearBtn").addEventListener("click", async () => {
+  if (!selectedId) return;
+  await browser.runtime.sendMessage({ action: "DELETE_ATTEMPT", attemptId: selectedId });
+  selectedId = null;
+  await loadAll();
+  setStatus("Usunięto podejście.", 2400);
+});
+
+const openOpts = () => { browser.runtime.openOptionsPage(); window.close(); };
+$("openOptionsBtn").addEventListener("click", openOpts);
+$("settingsIconBtn").addEventListener("click", openOpts);
+$("openSpelunkyBtn").addEventListener("click", async () => {
+  await browser.runtime.sendMessage({ action: "OPEN_SPELUNKY" });
   window.close();
 });
 
-document.getElementById("openOptionsBtn").addEventListener("click", () => {
-  browser.runtime.openOptionsPage();
+browser.storage.onChanged.addListener((ch, area) => {
+  if (area === "local" && (ch.attempts || ch.settings)) loadAll();
 });
 
-document.getElementById("attemptSelect").addEventListener("change", (e) => {
-  selectedAttemptId = e.target.value || null;
-  renderSelectedAttempt();
-});
-
-document.getElementById("copySelectedBtn").addEventListener("click", () => exportAttempt("selected", "copy"));
-document.getElementById("downloadSelectedBtn").addEventListener("click", () => exportAttempt("selected", "download"));
-document.getElementById("copyAllBtn").addEventListener("click", () => exportAttempt("clean_all", "copy"));
-document.getElementById("downloadAllBtn").addEventListener("click", () => exportAttempt("clean_all", "download"));
-document.getElementById("downloadJsonBtn").addEventListener("click", () => exportAttempt("json", "download"));
-
-document.getElementById("clearBtn").addEventListener("click", async () => {
-  if (!selectedAttemptId) return;
-  delete cachedAttempts[selectedAttemptId];
-  selectedAttemptId = null;
-  await browser.storage.local.set({ attempts: cachedAttempts });
-  await loadState();
-  setStatus("Usunięto podejście.");
-});
-
-browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local") return;
-  if (changes.attempts || changes.settings || changes.lastGeminiStatus) {
-    loadState();
-  }
-});
-
-loadState();
+loadAll();

@@ -1,0 +1,153 @@
+* { box-sizing: border-box; }
+:root {
+  --bg: #eaeaea;
+  --tray: #dcdcdc;
+  --white: #ffffff;
+  --red: #993330;
+  --red-hover: #7f2825;
+  --rose: #b87877;
+  --grey: #8b8b8b;
+  --grey-hover: #757575;
+  --lgrey: #a3a3a3;
+  --lgrey-hover: #8e8e8e;
+  --dark: #4c4c4c;
+  --dark-hover: #383838;
+  --border: #b8b8b8;
+  --input-border: #767676;
+  --text: #222222;
+  --muted: #5a5a5a;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.logo-box {
+  background: var(--white);
+  border: 3px solid #593b3a;
+  border-top-color: var(--red);
+  border-left-color: var(--red);
+  border-radius: 8px;
+  padding: 5px 10px 6px;
+  text-align: center;
+  user-select: none;
+}
+.logo-sub {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  color: #222;
+  text-transform: uppercase;
+  margin-bottom: 1px;
+}
+.logo-main {
+  font-family: Impact, "Arial Narrow", "Helvetica Neue", sans-serif;
+  font-size: 27px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.logo-red { color: var(--red); }
+.logo-blk { color: #111; }
+
+.wb-input, .wb-select {
+  width: 100%;
+  background: var(--white);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  padding: 7px 9px;
+  font-size: 13px;
+  outline: none;
+}
+.wb-input:focus, .wb-select:focus {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px rgba(153, 51, 48, 0.2);
+}
+
+.wb-btn {
+  border: none;
+  border-radius: 5px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+.wb-btn:active { opacity: 0.88; }
+.wb-red { background: var(--red); }
+.wb-red:hover { background: var(--red-hover); }
+.wb-grey { background: var(--grey); }
+.wb-grey:hover { background: var(--grey-hover); }
+.wb-lgrey { background: var(--lgrey); }
+.wb-lgrey:hover { background: var(--lgrey-hover); }
+.wb-dark { background: var(--dark); }
+.wb-dark:hover { background: var(--dark-hover); }
+
+.wb-action-box {
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--tray);
+}
+.wb-action-box > .wb-btn {
+  width: 100%;
+  border-radius: 6px 6px 5px 5px;
+  padding: 9px 10px;
+  font-size: 13px;
+}
+.wb-check-bar {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: #222;
+}
+.wb-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.wb-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--red);
+  cursor: pointer;
+  margin: 0;
+}
+
+.grade-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+.grade-btn {
+  background: var(--lgrey);
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.grade-btn:hover { background: var(--grey); }
+.grade-btn.active { background: var(--red); }
+.grade-btn small {
+  display: block;
+  font-size: 9px;
+  font-weight: 400;
+  opacity: 0.92;
+}
+
+.disabled { opacity: 0.45; pointer-events: none; }
+.divider { border: 0; border-top: 1px solid var(--border); margin: 9px 0 7px; }
+.ver-tiny { font-size: 10px; color: #777; opacity: 0.65; }

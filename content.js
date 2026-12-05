@@ -1,618 +1,289 @@
 (function () {
-  // 100% niewidoczne na stronie — brak wstrzykiwania jakichkolwiek elementów do DOM
-  const Fmt = window.MoodleRipperFormatter;
-  const Parser = window.MoodleRipperParser;
+  const { Fmt, Parser } = window;
+  let solving = false;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fire = (el, ev) => el.dispatchEvent(new Event(ev, { bubbles: true, cancelable: true }));
 
-  let isSolvingPage = false;
-
-  function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  async function saveItemsToStorage(ctx, items, quizMap, options = {}) {
+  async function saveItems(ctx, items, quizMap, options = {}) {
     try {
-      const res = await browser.runtime.sendMessage({
-        action: "UPSERT_ATTEMPT_DATA",
-        ctx,
-        items: items || [],
-        quizMap: quizMap || null,
-        options
-      });
-      return {
-        ctx,
-        count: (res && res.count) || 0
-      };
-    } catch (_) {
-      return { ctx, count: 0 };
-    }
+      const r = await browser.runtime.sendMessage({ action: "UPSERT_ATTEMPT_DATA", ctx, items, quizMap, options });
+      return { ctx, count: r?.count || 0 };
+    } catch (_) { return { ctx, count: 0 }; }
   }
 
-  async function saveCurrentPage() {
-    const { ctx, items } = Parser.parseQuestionsFromDoc(document, window.location.href);
-    const quizMap = Parser.parseQuizMapFromDoc(document, window.location.href);
-    if (!items.length && !ctx.isSummaryPage) {
-      return { ctx, count: 0, quizMap };
-    }
-    const res = await saveItemsToStorage(ctx, items, quizMap);
-    return { ...res, quizMap };
+  async function savePage() {
+    const { ctx, items } = Parser.parseDoc(document, location.href);
+    const quizMap = Parser.parseQuizMap(document, location.href);
+    if (!items.length && !ctx.isSummary) return { ctx, count: 0, quizMap };
+    const r = await saveItems(ctx, items, quizMap);
+    return { ...r, quizMap };
   }
 
-  async function fetchPageWithTimeout(url, timeoutMs = 15000) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await fetch(url, { credentials: "same-origin", signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  async function ripMissingPages(ctx, quizMap) {
+    const { attempts } = await browser.storage.local.get({ attempts: {} });
+    const existing = new Set(Object.values(attempts[ctx.attemptId]?.questions || {}).map((q) => String(q.number)));
+    const missing = (quizMap.questionNumbers || []).filter((n) => !existing.has(String(n)));
+    if (!missing.length) return;
 
-  async function autoRipMissingPages(ctx, quizMap) {
-    const storage = await browser.storage.local.get({ attempts: {} });
-    const attempt = (storage.attempts || {})[ctx.attemptId];
-    const existingQuestions = attempt ? attempt.questions || {} : {};
-    const existingNums = new Set(Object.values(existingQuestions).map((q) => String(q.number)));
-
-    const missingNums = (quizMap.questionNumbers || []).filter((n) => !existingNums.has(String(n)));
-    if (!missingNums.length) return 0;
-
-    const urlsMap = new Map();
-    missingNums.forEach((num) => {
-      const href = quizMap.pageUrlsByNumber[num];
+    const urlMap = new Map();
+    missing.forEach((n) => {
+      const href = quizMap.pageUrlsByNumber[n];
       if (!href) return;
-      const pIdx = Parser.getPageIndexFromUrl(href);
-      if (ctx.isAttemptPage && pIdx === ctx.pageIndex) return;
-      urlsMap.set(pIdx, href);
+      const idx = Parser.getPageIndex(href);
+      if (ctx.isAttempt && idx === ctx.pageIndex) return;
+      urlMap.set(idx, href);
     });
 
-    const urls = Array.from(urlsMap.values());
-    if (!urls.length) return 0;
-
-    let fetchedCount = 0;
-    const domParser = new DOMParser();
-
+    const urls = Array.from(urlMap.values());
+    const dp = new DOMParser();
     for (let i = 0; i < urls.length; i++) {
-      const url = urls[i];
       try {
-        const resp = await fetchPageWithTimeout(url, 15000);
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 15000);
+        const resp = await fetch(urls[i], { credentials: "same-origin", signal: ctrl.signal });
+        clearTimeout(t);
         if (resp.ok) {
-          const html = await resp.text();
-          const doc = domParser.parseFromString(html, "text/html");
-          const parsed = Parser.parseQuestionsFromDoc(doc, url);
-          if (parsed.items.length) {
-            const subMap = Parser.parseQuizMapFromDoc(doc, url);
-            await saveItemsToStorage(
-              { ...ctx, page: parsed.ctx.page },
-              parsed.items,
-              subMap,
-              { onlyIfMissing: true }
-            );
-            fetchedCount += parsed.items.length;
+          const doc = dp.parseFromString(await resp.text(), "text/html");
+          const p = Parser.parseDoc(doc, urls[i]);
+          if (p.items.length) {
+            await saveItems({ ...ctx, page: p.ctx.page }, p.items, Parser.parseQuizMap(doc, urls[i]), { onlyIfMissing: true });
           }
         }
       } catch (_) {}
-
-      if (i < urls.length - 1) {
-        await sleep(200);
-      }
+      if (i < urls.length - 1) await sleep(200);
     }
-
-    return fetchedCount;
   }
 
-  /* ======================== AUTOMATYCZNE ODPOWIADANIE Z GEMINI ======================== */
+  const waitImg = (img) => img.complete ? Promise.resolve() : new Promise((res) => {
+    let d = false;
+    const done = () => { if (!d) { d = true; img.removeEventListener("load", done); img.removeEventListener("error", done); res(); } };
+    img.addEventListener("load", done); img.addEventListener("error", done);
+    setTimeout(done, 1500);
+  });
 
-  function waitForImageReady(img, maxWaitMs = 1500) {
-    if (img.complete) return Promise.resolve();
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        img.removeEventListener("load", finish);
-        img.removeEventListener("error", finish);
-        resolve();
-      };
-      img.addEventListener("load", finish);
-      img.addEventListener("error", finish);
-      setTimeout(finish, maxWaitMs);
-    });
-  }
-
-  async function extractImagesAsBase64(block) {
-    const rawImgs = Array.from(block.querySelectorAll(".content .qtext img, .content .answer img")).filter(
-      (img) => !img.classList.contains("icon") && !img.classList.contains("questionflagimage")
-    );
-
-    const results = [];
-    for (const img of rawImgs.slice(0, 3)) {
+  async function extractImages(block) {
+    const imgs = Array.from(block.querySelectorAll(".content .qtext img,.content .answer img"))
+      .filter((i) => !i.classList.contains("icon") && !i.classList.contains("questionflagimage")).slice(0, 3);
+    const out = [];
+    for (const img of imgs) {
       try {
-        await waitForImageReady(img, 1500);
-        let w = img.naturalWidth || img.width || 0;
-        let h = img.naturalHeight || img.height || 0;
+        await waitImg(img);
+        let w = img.naturalWidth || img.width || 0, h = img.naturalHeight || img.height || 0;
         if (w < 24 || h < 24) continue;
-
-        const maxDim = 1024;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const c2d = canvas.getContext("2d");
-        c2d.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL("image/png");
-        const base64 = dataUrl.split(",")[1];
-        if (base64) {
-          results.push({ mimeType: "image/png", data: base64 });
-        }
+        if (w > 1024 || h > 1024) { const r = Math.min(1024 / w, 1024 / h); w = Math.round(w * r); h = Math.round(h * r); }
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        cv.getContext("2d").drawImage(img, 0, 0, w, h);
+        const data = cv.toDataURL("image/png").split(",")[1];
+        if (data) out.push({ mimeType: "image/png", data });
       } catch (_) {}
     }
-    return results;
+    return out;
   }
 
-  function hasExistingAnswer(parsed) {
-    if (parsed.type === "choice") {
-      return (parsed.answers || []).some((a) => a.checked);
-    }
-    if (parsed.type === "text") {
-      return (parsed.answers || []).some((a) => a.text && a.text.trim().length > 0);
-    }
-    if (parsed.type === "match") {
-      return (parsed.matchRows || []).some((r) => Boolean(r.selected));
-    }
-    if (parsed.type === "gapselect") {
-      return (parsed.gapSelects || []).some((g) => Boolean(g.selected));
-    }
-    return false;
+  const hasAnswer = (p) =>
+    p.type === "choice" ? (p.answers || []).some((a) => a.checked)
+    : p.type === "text" ? (p.answers || []).some((a) => a.text?.trim())
+    : p.type === "match" ? (p.matchRows || []).some((r) => Boolean(r.selected))
+    : p.type === "gapselect" ? (p.gapSelects || []).some((g) => Boolean(g.selected)) : false;
+
+  function setChecked(inp, val) {
+    if (!inp || inp.disabled || inp.readOnly || inp.checked === val) return;
+    if (inp.type === "radio" && !val) return;
+    inp.checked = val;
+    fire(inp, "input");
+    fire(inp, "change");
   }
 
-  function setNativeChecked(input, shouldBeChecked) {
-    if (!input || input.disabled || input.readOnly) return;
-    if (input.checked === shouldBeChecked) return;
-
-    if (input.type === "radio") {
-      if (shouldBeChecked) {
-        input.checked = true;
-        input.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
-      }
-    } else if (input.type === "checkbox") {
-      input.checked = shouldBeChecked;
-      input.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
-    }
-  }
-
-  function applyGeminiAnswerToBlock(block, parsed, geminiResult) {
-    if (!geminiResult || typeof geminiResult !== "object") return false;
+  function applyAnswer(block, parsed, res) {
+    if (!res || typeof res !== "object") return false;
 
     if (parsed.type === "choice") {
-      const answerContainer = block.querySelector(".content .answer");
-      if (!answerContainer) return false;
-
-      const choiceInputs = answerContainer.querySelectorAll('input[type="radio"], input[type="checkbox"]');
-      const directRows = Array.from(answerContainer.children).filter(
-        (el) => el.querySelector && el.querySelector('input[type="radio"], input[type="checkbox"]')
-      );
-      const targetRows =
-        directRows.length > 0
-          ? directRows
-          : Array.from(choiceInputs).map((inp) => inp.closest("div, p, li") || inp.parentElement);
-
-      const inputsList = targetRows
-        .map((row) => row && row.querySelector('input[type="radio"], input[type="checkbox"]'))
-        .filter(Boolean);
-
-      let indices = [];
-      if (Array.isArray(geminiResult.selectedIndices)) {
-        indices = geminiResult.selectedIndices
-          .map((n) => parseInt(n, 10))
-          .filter((n) => !Number.isNaN(n) && n >= 0 && n < inputsList.length);
-      } else if (Array.isArray(geminiResult.selectedLetters)) {
-        const wanted = geminiResult.selectedLetters.map((l) =>
-          String(l).trim().toLowerCase().replace(/[^a-z0-9]/g, "")
-        );
-        (parsed.answers || []).forEach((a, idx) => {
-          const cleanL = (a.letter || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-          if (wanted.includes(cleanL)) indices.push(idx);
-        });
-      }
-
-      if (!indices.length) return false;
-
+      const inputs = Parser.getChoiceRows(block.querySelector(".content .answer"))
+        .map((r) => r.querySelector(Parser.CHOICE_SEL)).filter(Boolean);
+      const idxs = (Array.isArray(res.selectedIndices) ? res.selectedIndices : [])
+        .map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n) && n >= 0 && n < inputs.length);
+      if (!idxs.length) return false;
       if (parsed.selectionMode === "single") {
-        const targetInput = inputsList[indices[0]];
-        if (targetInput) {
-          setNativeChecked(targetInput, true);
-          return true;
-        }
-      } else {
-        const idxSet = new Set(indices);
-        inputsList.forEach((inp, idx) => {
-          setNativeChecked(inp, idxSet.has(idx));
-        });
+        setChecked(inputs[idxs[0]], true);
         return true;
       }
-      return false;
+      const set = new Set(idxs);
+      inputs.forEach((inp, i) => setChecked(inp, set.has(i)));
+      return true;
     }
 
     if (parsed.type === "text") {
-      const textVal = geminiResult.textAnswer != null ? String(geminiResult.textAnswer).trim() : "";
-      if (!textVal) return false;
-
-      const editable = block.querySelector(".content .answer [contenteditable='true']");
-      const inputEl = block.querySelector(
-        '.content .answer input[type="text"], .content .answer input[type="number"], .content .answer textarea'
-      );
-
-      if (inputEl && !inputEl.disabled && !inputEl.readOnly) {
-        inputEl.value = textVal;
-        inputEl.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
-        inputEl.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
-        return true;
-      }
-      if (editable) {
-        editable.textContent = textVal;
-        editable.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
-        return true;
-      }
+      const val = res.textAnswer != null ? String(res.textAnswer).trim() : "";
+      if (!val) return false;
+      const inp = block.querySelector('.content .answer textarea,.content .answer input[type="text"],.content .answer input[type="number"]');
+      const ed = block.querySelector(".content .answer [contenteditable='true']");
+      if (inp && !inp.disabled && !inp.readOnly) { inp.value = val; fire(inp, "input"); fire(inp, "change"); return true; }
+      if (ed) { ed.textContent = val; fire(ed, "input"); return true; }
       return false;
     }
 
-    if (parsed.type === "match" && Array.isArray(geminiResult.matches)) {
+    const applySelect = (select, wantedText) => {
+      if (!select || select.disabled) return false;
+      const w = Parser.cleanText(String(wantedText || "")).toLowerCase();
+      const idx = Array.from(select.options).findIndex((o) => o.value && o.value !== "0" && Parser.cleanText(o.textContent).toLowerCase() === w);
+      if (idx < 0) return false;
+      select.selectedIndex = idx;
+      fire(select, "change");
+      return true;
+    };
+
+    if (parsed.type === "match" && Array.isArray(res.matches)) {
       const rows = block.querySelectorAll(".content .answer tr");
-      let changed = false;
-      geminiResult.matches.forEach((m) => {
-        const tr = rows[m.rowIndex];
-        if (!tr) return;
-        const select = tr.querySelector("select");
-        if (!select || select.disabled) return;
-        const wanted = Parser.cleanText(String(m.optionText || "")).toLowerCase();
-        const optIdx = Array.from(select.options).findIndex(
-          (o) => Parser.cleanText(o.textContent).toLowerCase() === wanted
-        );
-        if (optIdx > 0) {
-          select.selectedIndex = optIdx;
-          select.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
-          changed = true;
-        }
-      });
-      return changed;
+      let ok = false;
+      res.matches.forEach((m) => { if (applySelect(rows[m.rowIndex]?.querySelector("select"), m.optionText)) ok = true; });
+      return ok;
     }
-
-    if (parsed.type === "gapselect" && Array.isArray(geminiResult.gaps)) {
-      const selects = block.querySelectorAll(".qtext select");
-      let changed = false;
-      geminiResult.gaps.forEach((g) => {
-        const select = selects[g.gapIndex];
-        if (!select || select.disabled) return;
-        const wanted = Parser.cleanText(String(g.optionText || "")).toLowerCase();
-        const optIdx = Array.from(select.options).findIndex(
-          (o) => Parser.cleanText(o.textContent).toLowerCase() === wanted
-        );
-        if (optIdx > 0) {
-          select.selectedIndex = optIdx;
-          select.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
-          changed = true;
-        }
-      });
-      return changed;
+    if (parsed.type === "gapselect" && Array.isArray(res.gaps)) {
+      const sels = block.querySelectorAll(".qtext select");
+      let ok = false;
+      res.gaps.forEach((g) => { if (applySelect(sels[g.gapIndex], g.optionText)) ok = true; });
+      return ok;
     }
-
     return false;
   }
 
-  async function autoSolveCurrentPage(ctx, quizMap, forceOverwrite = false) {
-    if (!ctx.isAttemptPage || isSolvingPage) return { solved: 0 };
-    isSolvingPage = true;
-
+  async function solvePage(ctx, quizMap, force = false) {
+    if (!ctx.isAttempt || solving) return { solved: 0 };
+    solving = true;
     try {
-      const storage = await browser.storage.local.get({ settings: Fmt.DEFAULT_SETTINGS });
-      const settings = Fmt.mergeSettings(storage.settings);
-
-      if (!settings.geminiMasterEnabled) return { solved: 0, disabled: true };
-      if (!settings.autoSolveEnabled && !forceOverwrite) return { solved: 0 };
-      if (!settings.geminiApiKey || !settings.geminiApiKey.trim()) return { solved: 0 };
+      const s = Fmt.mergeSettings((await browser.storage.local.get({ settings: Fmt.DEFAULT_SETTINGS })).settings);
+      if (!s.geminiMasterEnabled || (!s.autoSolveEnabled && !force) || !s.geminiApiKey.trim()) return { solved: 0 };
 
       const blocks = Array.from(document.querySelectorAll(".que"));
       if (!blocks.length) return { solved: 0 };
 
-      const pageNums = blocks
-        .map((b) => {
-          const el = b.querySelector(".info .qno");
-          return el ? Parser.cleanText(el.textContent) : "";
-        })
-        .filter(Boolean);
+      const pageNums = blocks.map((b) => Parser.cleanText(b.querySelector(".info .qno")?.textContent)).filter(Boolean);
+      const allNums = quizMap?.questionNumbers?.length ? quizMap.questionNumbers : pageNums;
 
-      const allKnownNumbers =
-        quizMap && Array.isArray(quizMap.questionNumbers) && quizMap.questionNumbers.length > 0
-          ? quizMap.questionNumbers
-          : pageNums;
-
-      // Pobierz lub wylosuj plan błędów dla wybranej oceny (trwały w obrębie całego podejścia)
       let wrongSet = new Set();
       try {
-        const planRes = await browser.runtime.sendMessage({
-          action: "GET_OR_CREATE_GRADE_PLAN",
-          attemptId: ctx.attemptId,
-          questionNumbers: allKnownNumbers,
-          forceRegenerate: Boolean(forceOverwrite)
-        });
-        if (planRes && planRes.ok && planRes.gradePlan && Array.isArray(planRes.gradePlan.wrongQuestionNumbers)) {
-          wrongSet = new Set(planRes.gradePlan.wrongQuestionNumbers.map((n) => String(n)));
-        }
+        const pr = await browser.runtime.sendMessage({ action: "GET_OR_CREATE_GRADE_PLAN", attemptId: ctx.attemptId, questionNumbers: allNums, forceRegenerate: force });
+        if (pr?.ok && pr.gradePlan?.wrongQuestionNumbers) wrongSet = new Set(pr.gradePlan.wrongQuestionNumbers.map(String));
       } catch (_) {}
 
-      let solvedCount = 0;
-
+      let solved = 0;
       for (const block of blocks) {
-        const liveStore = await browser.storage.local.get({ settings: Fmt.DEFAULT_SETTINGS });
-        const liveSettings = Fmt.mergeSettings(liveStore.settings);
-        if (!liveSettings.geminiMasterEnabled) break;
+        const live = Fmt.mergeSettings((await browser.storage.local.get({ settings: Fmt.DEFAULT_SETTINGS })).settings);
+        if (!live.geminiMasterEnabled) break;
 
-        const parsed = Parser.parseQuestionBlock(block, ctx, window.location.href);
-        if (!parsed) continue;
-        if (parsed.type === "ddwtos") continue;
+        const parsed = Parser.parseBlock(block, ctx, location.href);
+        if (!parsed || parsed.type === "ddwtos") continue;
+        if (!force && !live.overwriteExistingAnswers && hasAnswer(parsed)) continue;
 
-        if (!forceOverwrite && !liveSettings.overwriteExistingAnswers && hasExistingAnswer(parsed)) {
-          continue;
-        }
-
-        const shouldMakeMistake = Boolean(parsed.number && wrongSet.has(String(parsed.number)));
-        const images = liveSettings.sendImagesToGemini ? await extractImagesAsBase64(block) : [];
-
-        const response = await browser.runtime.sendMessage({
-          action: "SOLVE_QUESTION_GEMINI",
-          question: parsed,
-          images,
-          shouldMakeMistake
+        const images = live.sendImagesToGemini ? await extractImages(block) : [];
+        const resp = await browser.runtime.sendMessage({
+          action: "SOLVE_QUESTION_GEMINI", question: parsed, images,
+          shouldMakeMistake: Boolean(parsed.number && wrongSet.has(String(parsed.number)))
         });
-
-        if (response && response.disabled) break;
-
-        if (response && response.ok && response.result) {
-          const applied = applyGeminiAnswerToBlock(block, parsed, response.result);
-          if (applied) {
-            solvedCount++;
-          }
-        }
-
-        const delay = Math.max(0, parseInt(liveSettings.solveDelayMs, 10) || 0);
-        if (delay > 0) {
-          await sleep(delay);
-        }
+        if (resp?.disabled) break;
+        if (resp?.ok && resp.result && applyAnswer(block, parsed, resp.result)) solved++;
+        if (live.solveDelayMs > 0) await sleep(live.solveDelayMs);
       }
-
-      if (solvedCount > 0) {
-        await saveCurrentPage();
-      }
-
-      return { solved: solvedCount };
-    } finally {
-      isSolvingPage = false;
-    }
+      if (solved > 0) await savePage();
+      return { solved };
+    } finally { solving = false; }
   }
 
-  /* ======================== AUTOMATYCZNY START I KONIEC ======================== */
+  function setupFinish(ctx) {
+    let sent = false;
+    const triggerFinish = () => {
+      if (sent) return;
+      sent = true;
+      browser.storage.local.set({ pendingFinishExport: { attemptId: ctx.attemptId, cmid: ctx.cmid, createdAt: Date.now() } });
+      browser.runtime.sendMessage({ action: "AUTO_EXPORT_ATTEMPT", attemptId: ctx.attemptId, phase: "finish_answers", force: false });
+    };
 
-  async function runAutomaticStartPipeline(ctx, quizMap) {
-    const storage = await browser.storage.local.get({ settings: Fmt.DEFAULT_SETTINGS });
-    const settings = Fmt.mergeSettings(storage.settings);
-
-    const solvePromise = settings.geminiMasterEnabled
-      ? autoSolveCurrentPage(ctx, quizMap, false)
-      : Promise.resolve({ solved: 0, disabled: true });
-
-    if (settings.autoRipAllPagesOnStart) {
-      await autoRipMissingPages(ctx, quizMap);
-    }
-
-    if (settings.autoDownloadQuestionsOnStart) {
-      await browser.runtime.sendMessage({
-        action: "AUTO_EXPORT_ATTEMPT",
-        attemptId: ctx.attemptId,
-        phase: "start_questions",
-        force: false
-      });
-    }
-
-    await solvePromise;
-  }
-
-  function setupFinishDetection(ctx) {
-    let triggered = false;
-
-    function fireFinishExport() {
-      if (triggered) return;
-      triggered = true;
-
-      browser.storage.local.set({
-        pendingFinishExport: {
-          attemptId: ctx.attemptId,
-          cmid: ctx.cmid,
-          createdAt: Date.now()
+    if (ctx.isSummary) {
+      let modalOpen = false;
+      document.addEventListener("click", (e) => {
+        if (e.target.closest('.btn-finishattempt button,form#frm-finishattempt button[type="submit"],form#frm-finishattempt input[type="submit"]')) {
+          modalOpen = true;
+          browser.storage.local.set({ pendingFinishExport: { attemptId: ctx.attemptId, cmid: ctx.cmid, createdAt: Date.now() } });
+        } else if (e.target.closest('.modal [data-action="save"],.moodle-dialogue [data-action="save"]') && (modalOpen || document.querySelector("form#frm-finishattempt"))) {
+          triggerFinish();
         }
-      });
-
-      browser.runtime.sendMessage({
-        action: "AUTO_EXPORT_ATTEMPT",
-        attemptId: ctx.attemptId,
-        phase: "finish_answers",
-        force: false
-      });
+      }, true);
+      document.addEventListener("submit", (e) => {
+        if (e.target?.id === "frm-finishattempt" || e.target?.action?.includes("processattempt.php")) triggerFinish();
+      }, true);
     }
 
-    if (ctx.isSummaryPage) {
-      let finishModalOpened = false;
-
-      document.addEventListener(
-        "click",
-        (e) => {
-          const finishTrigger = e.target.closest(
-            '.btn-finishattempt button, form#frm-finishattempt button[type="submit"], form#frm-finishattempt input[type="submit"]'
-          );
-          if (finishTrigger) {
-            finishModalOpened = true;
-            browser.storage.local.set({
-              pendingFinishExport: {
-                attemptId: ctx.attemptId,
-                cmid: ctx.cmid,
-                createdAt: Date.now()
-              }
-            });
-            return;
-          }
-
-          const modalSaveBtn = e.target.closest('.modal [data-action="save"], .moodle-dialogue [data-action="save"]');
-          if (modalSaveBtn && (finishModalOpened || document.querySelector("form#frm-finishattempt"))) {
-            fireFinishExport();
-          }
-        },
-        true
-      );
-
-      document.addEventListener(
-        "submit",
-        (e) => {
-          const form = e.target;
-          if (
-            form &&
-            (form.id === "frm-finishattempt" ||
-              (form.action && form.action.includes("processattempt.php")))
-          ) {
-            fireFinishExport();
-          }
-        },
-        true
-      );
-    }
-
-    const timerLeftEl = document.querySelector("#quiz-time-left");
-    if (timerLeftEl) {
+    const timerEl = document.querySelector("#quiz-time-left");
+    if (timerEl) {
       const obs = new MutationObserver(() => {
-        const timeupInput = document.querySelector('input[name="timeup"]');
-        if (timeupInput && String(timeupInput.value) === "1") {
-          saveCurrentPage().then(() => fireFinishExport());
+        if (String(document.querySelector('input[name="timeup"]')?.value) === "1") {
+          savePage().then(triggerFinish);
           obs.disconnect();
         }
       });
-      obs.observe(timerLeftEl, { childList: true, characterData: true, subtree: true });
+      obs.observe(timerEl, { childList: true, characterData: true, subtree: true });
     }
 
-    if (ctx.isReviewPage) {
-      saveCurrentPage().then(() => fireFinishExport());
-    }
-
-    if (ctx.isViewPage) {
-      browser.storage.local.get({ pendingFinishExport: null }).then(({ pendingFinishExport }) => {
-        if (!pendingFinishExport || !pendingFinishExport.attemptId) return;
-        const isFresh = Date.now() - (pendingFinishExport.createdAt || 0) < 5 * 60 * 1000;
-        const sameQuiz = !ctx.cmid || !pendingFinishExport.cmid || ctx.cmid === pendingFinishExport.cmid;
-        if (isFresh && sameQuiz) {
-          browser.runtime.sendMessage({
-            action: "AUTO_EXPORT_ATTEMPT",
-            attemptId: pendingFinishExport.attemptId,
-            phase: "finish_answers",
-            force: false
-          });
+    if (ctx.isReview) savePage().then(triggerFinish);
+    if (ctx.isView) {
+      browser.storage.local.get({ pendingFinishExport: null }).then(({ pendingFinishExport: p }) => {
+        if (p?.attemptId && Date.now() - (p.createdAt || 0) < 300000 && (!ctx.cmid || !p.cmid || ctx.cmid === p.cmid)) {
+          browser.runtime.sendMessage({ action: "AUTO_EXPORT_ATTEMPT", attemptId: p.attemptId, phase: "finish_answers", force: false });
         }
       });
     }
   }
 
-  let inputDebounce = null;
-
-  document.addEventListener("change", (e) => {
-    if (e.target && e.target.closest(".que")) {
-      saveCurrentPage();
-    }
-  });
-
+  let inputTimer = null;
+  document.addEventListener("change", (e) => { if (e.target?.closest(".que")) savePage(); });
   document.addEventListener("input", (e) => {
-    if (e.target && e.target.closest(".que")) {
-      clearTimeout(inputDebounce);
-      inputDebounce = setTimeout(() => saveCurrentPage(), 150);
-    }
+    if (e.target?.closest(".que")) { clearTimeout(inputTimer); inputTimer = setTimeout(savePage, 150); }
   });
-
-  document.addEventListener(
-    "click",
-    (e) => {
-      const navTrigger = e.target.closest(
-        ".submitbtns input, .submitbtns button, .qnbutton, a.endtestlink, input[name='next'], input[name='previous']"
-      );
-      if (navTrigger && document.querySelector(".que")) {
-        saveCurrentPage();
-      }
-    },
-    true
-  );
-
-  window.addEventListener("pagehide", () => {
-    if (document.querySelector(".que")) {
-      saveCurrentPage();
+  document.addEventListener("click", (e) => {
+    if (e.target?.closest(".submitbtns input,.submitbtns button,.qnbutton,a.endtestlink,input[name='next'],input[name='previous']") && document.querySelector(".que")) {
+      savePage();
     }
-  });
+  }, true);
+  window.addEventListener("pagehide", () => { if (document.querySelector(".que")) savePage(); });
 
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (e.altKey && e.shiftKey && e.code === "KeyG") {
-        e.preventDefault();
-        const currentCtx = Parser.getContextInfoFromDoc(document, window.location.href);
-        const qMap = Parser.parseQuizMapFromDoc(document, window.location.href);
-        autoSolveCurrentPage(currentCtx, qMap, true);
-      } else if (e.altKey && e.shiftKey && e.code === "KeyC") {
-        e.preventDefault();
-        const { items } = Parser.parseQuestionsFromDoc(document, window.location.href);
-        if (items.length) {
-          const map = {};
-          items.forEach((it) => (map[it.key] = it));
-          const text = Fmt.formatQuizAsText(map, "clean_all", {});
-          browser.runtime.sendMessage({ action: "COPY_TO_CLIPBOARD", text });
-        }
+  window.addEventListener("keydown", (e) => {
+    if (!e.altKey || !e.shiftKey) return;
+    if (e.code === "KeyG") {
+      e.preventDefault();
+      solvePage(Parser.getContext(document, location.href), Parser.parseQuizMap(document, location.href), true);
+    } else if (e.code === "KeyC") {
+      e.preventDefault();
+      const { items } = Parser.parseDoc(document, location.href);
+      if (items.length) {
+        const m = {}; items.forEach((it) => (m[it.key] = it));
+        browser.runtime.sendMessage({ action: "COPY_TO_CLIPBOARD", text: Fmt.formatQuiz(m, "clean_all", {}) });
       }
-    },
-    true
-  );
+    }
+  }, true);
 
-  // === GŁÓWNA INICJALIZACJA ===
-  const ctx = Parser.getContextInfoFromDoc(document, window.location.href);
-
-  if (ctx.isAttemptPage) {
-    saveCurrentPage().then(({ quizMap }) => {
-      runAutomaticStartPipeline(ctx, quizMap);
+  const ctx = Parser.getContext(document, location.href);
+  if (ctx.isAttempt) {
+    savePage().then(async ({ quizMap }) => {
+      const s = Fmt.mergeSettings((await browser.storage.local.get({ settings: Fmt.DEFAULT_SETTINGS })).settings);
+      const sp = s.geminiMasterEnabled ? solvePage(ctx, quizMap, false) : Promise.resolve();
+      if (s.autoRipAllPagesOnStart) await ripMissingPages(ctx, quizMap);
+      if (s.autoDownloadQuestionsOnStart) {
+        await browser.runtime.sendMessage({ action: "AUTO_EXPORT_ATTEMPT", attemptId: ctx.attemptId, phase: "start_questions", force: false });
+      }
+      await sp;
     });
-  } else if (ctx.isSummaryPage) {
-    const quizMap = Parser.parseQuizMapFromDoc(document, window.location.href);
-    saveItemsToStorage(ctx, [], quizMap).then(() => {
-      autoRipMissingPages(ctx, quizMap);
-    });
-  } else if (ctx.isReviewPage) {
-    saveCurrentPage();
+  } else if (ctx.isSummary) {
+    const qm = Parser.parseQuizMap(document, location.href);
+    saveItems(ctx, [], qm).then(() => ripMissingPages(ctx, qm));
+  } else if (ctx.isReview) {
+    savePage();
   }
-
-  setupFinishDetection(ctx);
+  setupFinish(ctx);
 
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
-    if (msg.action === "RESCRAPE") {
-      return saveCurrentPage().then((res) => ({
-        count: res.count,
-        attemptId: res.ctx.attemptId
-      }));
-    }
-    if (msg.action === "FORCE_SOLVE_PAGE") {
-      const currentCtx = Parser.getContextInfoFromDoc(document, window.location.href);
-      const qMap = Parser.parseQuizMapFromDoc(document, window.location.href);
-      return autoSolveCurrentPage(currentCtx, qMap, true);
-    }
-    if (msg.action === "GET_CONTEXT") {
-      return Promise.resolve(Parser.getContextInfoFromDoc(document, window.location.href));
-    }
+    if (msg.action === "GET_CONTEXT") return Promise.resolve(Parser.getContext(document, location.href));
+    if (msg.action === "RESCRAPE") return savePage().then((r) => ({ count: r.count, attemptId: r.ctx.attemptId }));
   });
 })();
